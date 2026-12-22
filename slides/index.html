@@ -323,9 +323,9 @@
         <button type="button" id="lang-both" onclick="setLang('both')">EN + עברית</button>
       </div>
       <button type="button" class="btn-outline" id="notes-btn" onclick="toggleNotes()">Speaker Notes (N)</button>
-      <div class="music-group" title="Music: Fretless by Kevin MacLeod (incompetech.com) · CC BY 4.0">
+      <div class="music-group" title="Intro: Fretless · Outro: Spy Glass (Kevin MacLeod, CC BY 4.0)">
         <button type="button" id="music-btn" onclick="toggleMusic()">🎵 Music (M)</button>
-        <button type="button" class="music-badge active" id="autofade-btn" onclick="toggleAutoFade()" title="Play on Slide 1 &amp; Slide 8, fade out cleanly during Slides 2–7">Intro/Outro</button>
+        <button type="button" class="music-badge active" id="autofade-btn" onclick="toggleAutoFade()" title="Auto-play on Slide 1 &amp; Slide 8, silent during Slides 2–7">Intro/Outro</button>
         <input type="range" id="vol-slider" min="0.05" max="0.8" step="0.05" value="0.45" oninput="setVolume(this.value)" aria-label="Music volume" />
       </div>
       <button type="button" class="btn-outline" onclick="window.print()">Print / PDF</button>
@@ -792,7 +792,7 @@
             <span class="en">Interactive Comic (3 Styles): liathadar1.github.io/koppel-2011-comic</span>
             <span class="he">לקומיקס האינטראקטיבי (3 סגנונות): liathadar1.github.io/koppel-2011-comic</span>
           </a>
-          <div style="font-size:0.75rem; color:var(--muted);">Music: "Fretless" by Kevin MacLeod (incompetech.com) · CC BY 4.0</div>
+          <div style="font-size:0.75rem; color:var(--muted);">Intro: "Fretless" · Closing: "Spy Glass" by Kevin MacLeod (incompetech.com) · CC BY 4.0</div>
         </div>
       </div>
       <div class="slide-footer">
@@ -813,6 +813,7 @@
     </aside>
 
     <audio id="bg-music" src="intro.mp3" loop preload="auto"></audio>
+    <audio id="outro-music" src="outro.mp3" loop preload="auto"></audio>
 
   </main>
 
@@ -824,92 +825,120 @@
     const notesText = document.getElementById('notes-text');
     const notesBtn = document.getElementById('notes-btn');
     const bgMusic = document.getElementById('bg-music');
+    const outroMusic = document.getElementById('outro-music');
     const musicBtn = document.getElementById('music-btn');
     const autoFadeBtn = document.getElementById('autofade-btn');
+    const fadeTimers = new WeakMap();
     let current = 0;
-    let musicArmed = false;
+    let musicMuted = false;
     let autoFade = true;
     let targetVol = 0.45;
-    let fadeTimer = null;
-    let fadingOut = false;
+
+    function activeTrack() {
+      return (current === slides.length - 1) ? outroMusic : bgMusic;
+    }
+
+    function otherTrack() {
+      return (current === slides.length - 1) ? bgMusic : outroMusic;
+    }
+
+    function isActivelyPlaying(el) {
+      return !el.paused && el.dataset.fadingOut !== '1';
+    }
 
     function updateMusicUI() {
-      const playing = !bgMusic.paused && !fadingOut;
+      const tr = activeTrack();
+      const playing = isActivelyPlaying(tr);
       musicBtn.classList.toggle('playing', playing);
       if (playing) {
-        musicBtn.textContent = '🔊 Playing (M)';
-      } else if (musicArmed && autoFade && current > 0 && current < slides.length - 1) {
-        musicBtn.textContent = '🎵 Paused (Slide 8)';
+        musicBtn.textContent = (tr === outroMusic) ? '🕵️ Outro (M)' : '🔊 Playing (M)';
+      } else if (musicMuted) {
+        musicBtn.textContent = '🔇 Muted (M)';
+      } else if (autoFade && current > 0 && current < slides.length - 1) {
+        musicBtn.textContent = '🎵 Auto (Slide 8)';
       } else {
-        musicBtn.textContent = '🎵 Music (M)';
+        musicBtn.textContent = '🎵 Click to Play (M)';
       }
       autoFadeBtn.classList.toggle('active', autoFade);
       autoFadeBtn.textContent = autoFade ? 'Intro/Outro' : 'Keep On';
     }
 
-    function fadeVolume(endVol, durationMs, pauseOnEnd) {
-      if (fadeTimer) clearInterval(fadeTimer);
-      const startVol = bgMusic.volume;
+    function clearFade(el) {
+      const t = fadeTimers.get(el);
+      if (t) {
+        clearInterval(t);
+        fadeTimers.delete(el);
+      }
+    }
+
+    function fadeTrack(el, endVol, durationMs, pauseOnEnd) {
+      clearFade(el);
+      const startVol = el.volume;
       const steps = Math.max(1, Math.round(durationMs / 50));
       let step = 0;
-      fadingOut = pauseOnEnd && endVol === 0;
+      el.dataset.fadingOut = (pauseOnEnd && endVol === 0) ? '1' : '';
       updateMusicUI();
-      fadeTimer = setInterval(() => {
+      const timer = setInterval(() => {
         step += 1;
-        const t = Math.min(1, step / steps);
-        bgMusic.volume = Math.max(0, Math.min(1, startVol + (endVol - startVol) * t));
+        const p = Math.min(1, step / steps);
+        el.volume = Math.max(0, Math.min(1, startVol + (endVol - startVol) * p));
         if (step >= steps) {
-          clearInterval(fadeTimer);
-          fadeTimer = null;
-          fadingOut = false;
+          clearFade(el);
+          el.dataset.fadingOut = '';
           if (pauseOnEnd && endVol === 0) {
-            bgMusic.pause();
-            bgMusic.volume = targetVol;
+            el.pause();
+            el.volume = targetVol;
           }
           updateMusicUI();
         }
       }, 50);
+      fadeTimers.set(el, timer);
     }
 
-    function startMusic(fadeMs = 1000) {
-      if (fadeTimer) { clearInterval(fadeTimer); fadeTimer = null; }
-      fadingOut = false;
-      if (bgMusic.paused) bgMusic.volume = 0;
-      bgMusic.play().then(() => {
-        fadeVolume(targetVol, fadeMs, false);
+    function stopTrack(el, fadeMs = 0) {
+      clearFade(el);
+      if (fadeMs > 0 && !el.paused) {
+        fadeTrack(el, 0, fadeMs, true);
+      } else {
+        el.dataset.fadingOut = '';
+        el.pause();
+        el.volume = targetVol;
+        updateMusicUI();
+      }
+    }
+
+    function playTrack(el, fadeMs = 1200) {
+      const other = (el === outroMusic) ? bgMusic : outroMusic;
+      if (!other.paused) stopTrack(other, 600);
+      clearFade(el);
+      el.dataset.fadingOut = '';
+      if (el.paused) el.volume = 0;
+      el.play().then(() => {
+        fadeTrack(el, targetVol, fadeMs, false);
       }).catch(() => {
         updateMusicUI();
       });
     }
 
-    function stopMusic(fadeMs = 0) {
-      if (fadeTimer) { clearInterval(fadeTimer); fadeTimer = null; }
-      if (fadeMs > 0 && !bgMusic.paused) {
-        fadeVolume(0, fadeMs, true);
-      } else {
-        fadingOut = false;
-        bgMusic.pause();
-        bgMusic.volume = targetVol;
-        updateMusicUI();
-      }
-    }
-
     function toggleMusic() {
-      if (!bgMusic.paused && !fadingOut) {
-        musicArmed = false;
-        stopMusic(400);
+      const tr = activeTrack();
+      if (isActivelyPlaying(tr)) {
+        musicMuted = true;
+        stopTrack(bgMusic, 400);
+        stopTrack(outroMusic, 400);
       } else {
-        musicArmed = true;
-        startMusic(800);
+        musicMuted = false;
+        playTrack(tr, 800);
       }
     }
 
     function toggleAutoFade() {
       autoFade = !autoFade;
-      if (!autoFade && musicArmed && bgMusic.paused) {
-        startMusic(800);
-      } else if (autoFade && musicArmed && current > 0 && current < slides.length - 1 && !bgMusic.paused) {
-        stopMusic(1500);
+      const tr = activeTrack();
+      if (!autoFade && !musicMuted && !isActivelyPlaying(tr)) {
+        playTrack(tr, 800);
+      } else if (autoFade && current > 0 && current < slides.length - 1 && isActivelyPlaying(tr)) {
+        stopTrack(tr, 1500);
       } else {
         updateMusicUI();
       }
@@ -917,10 +946,19 @@
 
     function setVolume(val) {
       targetVol = parseFloat(val);
-      if (fadeTimer) { clearInterval(fadeTimer); fadeTimer = null; }
-      fadingOut = false;
-      if (!bgMusic.paused) bgMusic.volume = targetVol;
+      [bgMusic, outroMusic].forEach((el) => {
+        clearFade(el);
+        el.dataset.fadingOut = '';
+        if (!el.paused) el.volume = targetVol;
+      });
     }
+
+    slides[0].addEventListener('click', (e) => {
+      if (e.target.closest('a, button, input')) return;
+      if (current === 0 && !musicMuted && bgMusic.paused) {
+        playTrack(bgMusic, 900);
+      }
+    });
 
     slides.forEach((_, idx) => {
       const d = document.createElement('button');
@@ -932,19 +970,20 @@
     });
 
     function showSlide(index) {
-      const prev = current;
       current = (index + slides.length) % slides.length;
       slides.forEach((s, i) => s.classList.toggle('active', i === current));
       Array.from(dotsWrap.children).forEach((d, i) => d.classList.toggle('active', i === current));
       progressBar.style.width = `${((current + 1) / slides.length) * 100}%`;
       notesText.textContent = slides[current].dataset.notes || '';
-      if (autoFade && musicArmed) {
+      const tr = activeTrack();
+      const other = otherTrack();
+      if (!other.paused) stopTrack(other, 600);
+      if (!musicMuted) {
         const isIntroOrOutro = (current === 0 || current === slides.length - 1);
-        const wasIntroOrOutro = (prev === 0 || prev === slides.length - 1);
-        if (isIntroOrOutro && (bgMusic.paused || fadingOut)) {
-          startMusic(1400);
-        } else if (!isIntroOrOutro && wasIntroOrOutro && !bgMusic.paused && !fadingOut) {
-          stopMusic(2000);
+        if (!autoFade || isIntroOrOutro) {
+          playTrack(tr, 1300);
+        } else {
+          stopTrack(tr, 1800);
         }
       }
       updateMusicUI();
